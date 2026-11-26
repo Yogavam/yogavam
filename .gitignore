@@ -1,3 +1,4 @@
 _originals/
 *.pyc
 __pycache__/
+.claude/launch.json

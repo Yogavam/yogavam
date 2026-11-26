@@ -353,6 +353,120 @@ def chips(current=None):
     return '<ul class="chips">' + "".join(
         f'<li><a href="{d["path"]}"><span class="ic">{icon(d["icon"])}</span>{d["name"]}</a></li>' for d in DIRS if d["path"] != current) + "</ul>"
 
+# ---------- блог: данные статей ----------
+# Метаданные всех статей: tools/content/articles.json, тексты: tools/content/blog/<slug>.html,
+# обложки: assets/img/blog/<slug>/cover.jpg (оригинал; webp и og.jpg делаются при сборке).
+CONTENT = os.path.join(ROOT, "tools", "content")
+BLOG_IMG = os.path.join(IMG, "blog")
+BLOG_PER_PAGE = 12          # статей на странице при пагинации
+BLOG_ONE_PAGE_MAX = 24      # до стольких статей всё на /blog/ с фильтрами; больше — пагинация
+TOPICS = {  # topic -> (название, страница направления или None)
+    "bol-v-spine": ("Боли в спине", "/bol-v-spine/"),
+    "osanka": ("Осанка", "/osanka/"),
+    "sustavy": ("Суставы", "/sustavy/"),
+    "zhenskoe-zdorovie": ("Женское здоровье", "/zhenskoe-zdorovie/"),
+    "stress-i-dyhanie": ("Стресс и дыхание", "/stress-i-dyhanie/"),
+    "metod": ("О методе", None),
+}
+
+# заглушка обложки: волна из логотипа в фирменных цветах
+BRAND_MARK = ('<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">'
+              '<path d="M8 41c8-23 16 14 24-7s11-13 18-7"/><circle cx="32" cy="34" r="3" fill="currentColor" stroke="none"/></svg>')
+
+def minutes_word(n):
+    return "минуты" if n % 10 == 1 and n % 100 != 11 else "минут"
+
+def prepare_cover(a):
+    """cover.jpg -> cover-800.webp, cover-1600.webp (16:9, не больше оригинала) и og.jpg 1200×630. Оригинал не трогаем."""
+    a["cover_ws"] = []
+    src = os.path.join(ROOT, a["cover"].lstrip("/")) if a.get("cover") else ""
+    if not src or not os.path.exists(src):
+        if a.get("cover"): print("ВНИМАНИЕ: нет обложки", a["cover"], "— будет заглушка")
+        a["cover"] = ""
+        return
+    d = os.path.dirname(src)
+    try:
+        from PIL import Image
+    except ImportError:
+        Image = None
+    im = Image.open(src).convert("RGB") if Image else None
+    W = im.width if im else 1600
+    # 800 и 1600; если оригинал уже 1600 — вместо 1600 берётся его ширина (без увеличения)
+    a["cover_ws"] = [w for w in (800, 1600) if w <= W] + ([W] if 800 < W < 1600 else []) or [W]
+    if not Image: return
+    fy = float(a.get("cover_focus_y", 0.5))  # 0 — верх, 1 — низ: что оставить при обрезке
+    def crop(ratio):
+        w, h = im.size
+        if w / h > ratio:
+            nw = round(h * ratio); x = (w - nw) // 2; return im.crop((x, 0, x + nw, h))
+        nh = round(w / ratio); y = round((h - nh) * fy); return im.crop((0, y, w, y + nh))
+    mt = os.path.getmtime(src)
+    fresh = lambda p: os.path.exists(p) and os.path.getmtime(p) >= mt
+    c169 = None
+    for w in a["cover_ws"]:
+        p = os.path.join(d, f"cover-{w}.webp")
+        if not fresh(p):
+            c169 = c169 or crop(16 / 9)
+            c169.resize((w, round(w * 9 / 16)), Image.LANCZOS).save(p, "WEBP", quality=80, method=6)
+    p = os.path.join(d, "og.jpg")
+    if not fresh(p):
+        crop(1200 / 630).resize((1200, 630), Image.LANCZOS).save(p, "JPEG", quality=84, optimize=True, progressive=True)
+
+ARTICLES = json.load(open(os.path.join(CONTENT, "articles.json"), encoding="utf-8"))
+for _a in ARTICLES:
+    _a["url"] = f"/blog/{_a['slug']}/"
+    _a.setdefault("updated", _a["date"])
+    _a["body"] = open(os.path.join(CONTENT, "blog", _a["slug"] + ".html"), encoding="utf-8").read()
+    assert _a["topic"] in TOPICS, f"неизвестный topic {_a['topic']} у {_a['slug']}"
+    prepare_cover(_a)
+    _a["og"] = f"/assets/img/blog/{_a['slug']}/og.jpg" if _a["cover"] else OG_IMAGE
+ARTICLES.sort(key=lambda a: (a["date"], a["slug"]), reverse=True)   # новые сверху
+
+def cover_img(a, sizes, eager=False, cls=""):
+    if not a["cover"]:
+        return f'<div class="post-ph{(" " + cls) if cls else ""}" aria-hidden="true">{BRAND_MARK}</div>'
+    ws = a["cover_ws"]; base = f"/assets/img/blog/{a['slug']}/cover"
+    srcset = ", ".join(f"{base}-{w}.webp {w}w" for w in ws)
+    w0 = ws[-1] if eager else ws[0]
+    load = 'fetchpriority="high"' if eager else 'loading="lazy"'
+    c = f' class="{cls}"' if cls else ""
+    return (f'<img{c} src="{base}-{w0}.webp" srcset="{srcset}" sizes="{sizes}" width="{w0}" height="{round(w0 * 9 / 16)}" '
+            f'{load} decoding="async" alt="{e(a["cover_alt"])}">')
+
+def post_meta(a):
+    return f'<p class="post-meta"><time datetime="{a["date"]}">{ru_date(a["date"])}</time> · {a["reading_time"]} мин чтения</p>'
+
+def topic_label(a):
+    name, href = TOPICS[a["topic"]]
+    return f'<a class="post-topic" href="{href}">{name}</a>' if href else f'<span class="post-topic">{name}</span>'
+
+def post_card(a, h="h2"):
+    """карточка статьи: одна ссылка (заголовок), растянутая на всю карточку"""
+    return (f'<article class="post" data-topic="{a["topic"]}"><div class="post-img">'
+            f'{cover_img(a, "(min-width:64rem) 23rem, (min-width:40rem) 46vw, 100vw")}</div>'
+            f'<div class="post-tx">{topic_label(a)}<{h}><a href="{a["url"]}">{e(a["h1"])}</a></{h}>'
+            f'<p class="post-ex">{e(a["excerpt"])}</p>{post_meta(a)}</div></article>')
+
+def post_mini(a):
+    """компактная карточка для страниц направлений"""
+    return (f'<article class="mini"><div class="mini-img">{cover_img(a, "8rem")}</div>'
+            f'<div><h3><a href="{a["url"]}">{e(a["h1"])}</a></h3>{post_meta(a)}</div></article>')
+
+def topic_of_path(path):
+    return next((k for k, (_, p) in TOPICS.items() if p == path), None)
+
+def related_block(path):
+    t = topic_of_path(path)
+    items = [a for a in ARTICLES if a["topic"] == t]
+    if not items: return ""
+    return sec(sec_head("Статьи по теме") + '<div class="minis">' + "".join(post_mini(a) for a in items) + "</div>", "tight")
+
+def read_also(a, n=3):
+    same = [x for x in ARTICLES if x is not a and x["topic"] == a["topic"]]
+    rest = [x for x in ARTICLES if x is not a and x["topic"] != a["topic"]]
+    return (same + rest)[:n]
+
+
 def bento():
     cls = ["t-a", "t-b", "t-c", "t-d", "t-e"]
     tiles = "".join(
@@ -439,10 +553,13 @@ def footer():
 <div class="foot-fine"><div><p>Материалы сайта носят информационный характер и не заменяют консультацию врача. Занятия не являются медицинской услугой. При острой боли, травмах и заболеваниях сначала обратитесь к врачу.</p><p>© {TODAY[:4]} {BRAND}</p></div>{soc}</div>
 </div></footer>'''
 
-def page(path, title, desc, body, graph=(), page_type="WebPage", indexable=True, images=(), og_type="website", extra_page=None):
+def page(path, title, desc, body, graph=(), page_type="WebPage", indexable=True, images=(), og_type="website", extra_page=None,
+         og_image=None, og_alt=None, lastmod=None):
     url = abs_url(path)
+    og = abs_url(og_image or OG_IMAGE)
+    og_alt = og_alt or f"{AUTHOR} — йогатерапия для спины, осанки и здорового движения онлайн и в Батуми"
     webpage = {"@type": page_type, "@id": url + "#webpage", "url": url, "name": title, "description": desc, "inLanguage": "ru",
-               "isPartOf": {"@id": website_id}, "primaryImageOfPage": {"@type": "ImageObject", "url": abs_url(OG_IMAGE)}}
+               "isPartOf": {"@id": website_id}, "primaryImageOfPage": {"@type": "ImageObject", "url": og}}
     for n in graph:
         if n.get("@type") == "BreadcrumbList": webpage["breadcrumb"] = {"@id": n["@id"]}
     if extra_page: webpage.update(extra_page)
@@ -453,7 +570,6 @@ def page(path, title, desc, body, graph=(), page_type="WebPage", indexable=True,
     verify = ""
     if GOOGLE_VERIFY: verify += f'<meta name="google-site-verification" content="{GOOGLE_VERIFY}">\n'
     if YANDEX_VERIFY: verify += f'<meta name="yandex-verification" content="{YANDEX_VERIFY}">\n'
-    og = abs_url(OG_IMAGE)
     canon = f'<link rel="canonical" href="{url}">' if indexable else ""
     doc = f'''<!doctype html>
 <html lang="ru">
@@ -473,6 +589,7 @@ def page(path, title, desc, body, graph=(), page_type="WebPage", indexable=True,
 <link rel="preload" href="/assets/fonts/geologica-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/geologica-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/style.css?v={CSS_V}">
+<link rel="alternate" type="application/rss+xml" title="Статьи — {BRAND}" href="/blog/feed.xml">
 <meta property="og:type" content="{og_type}">
 <meta property="og:site_name" content="{BRAND}">
 <meta property="og:locale" content="ru_RU">
@@ -482,7 +599,7 @@ def page(path, title, desc, body, graph=(), page_type="WebPage", indexable=True,
 <meta property="og:image" content="{og}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="{AUTHOR} — йогатерапия для спины, осанки и здорового движения онлайн и в Батуми">
+<meta property="og:image:alt" content="{e(og_alt)}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{e(title)}">
 <meta name="twitter:description" content="{e(desc)}">
@@ -506,7 +623,7 @@ def page(path, title, desc, body, graph=(), page_type="WebPage", indexable=True,
         h = hashlib.md5(doc.replace(CSS_V, "").encode()).hexdigest()
         old = LASTMOD.get(url)
         if not old or old["hash"] != h: LASTMOD[url] = {"hash": h, "date": TODAY}
-        pages.append((url, LASTMOD[url]["date"], list(images)))
+        pages.append((url, lastmod or LASTMOD[url]["date"], list(images)))
 
 PHOTO_IMG = [f"/assets/img/{PHOTO_FILE}"] if PHOTO_W else []
 CERT_IMGS = [f"/assets/img/certificates/{c['slug']}.jpg" for c in CERTS]
@@ -770,6 +887,7 @@ def dir_page(d):
 {sec(rows([(d["when_title"], when), ("Как строится работа", f"<p>{e(d['how'])}</p>"), ("Что подтверждает опыт", exp)]), "tight")}
 {sec(f'<div class="note"><h2>Важно знать</h2><p>{e(d["note"])}</p></div>', "tight")}
 {sec(sec_head("Частые вопросы") + faq_html(d["faq"]), "tight")}
+{related_block(path)}
 {sec(sec_head("Другие направления") + f'<div class="dir-more">{others}</div>', "tight")}
 {cta_band()}'''
     page(path, d["title"], d["desc"] + f" Онлайн — {prices_text('online')}, в Батуми — {prices_text('batumi')}.", body,
@@ -815,55 +933,89 @@ page("/contacts/", f"Контакты — {AUTHOR}, йогатерапия он�
 
 
 # ===================== БЛОГ =====================
-ARTICLES = [("/blog/metod-feldenkraisa/", "Метод Фельденкрайза: что это и как проходят занятия",
-             "Коротко о методе Фельденкрайза: кто его создал, чем отличаются групповые и индивидуальные занятия, на что обратить внимание новичку.", "2026-10-04")]
-cr, cr_ld = crumbs([("/", "Главная"), ("/blog/", "Статьи")])
-cards = "".join(f'<article class="card"><time datetime="{d}">{ru_date(d)}</time><h2><a href="{u}">{e(t)}</a></h2><p>{e(s)}</p>{more(u, "Читать")}</article>' for u, t, s, d in ARTICLES)
-page("/blog/", f"Статьи о йогатерапии, методе Фельденкрайза и движении | {BRAND}",
-     f"Статьи {AUTHOR} о йогатерапии, методе Фельденкрайза, осознанном движении и работе с телом — простым языком.",
-     f'<div class="wrap page-head">{cr}<h1>Статьи</h1><p class="lead">Простым языком о теле, движении и практике.</p></div>{sec(f"""<div class="cards">{cards}</div>""", "tight")}{cta_band()}',
-     graph=[cr_ld, {"@type": "ItemList", "@id": DOMAIN + "/blog/#list", "itemListElement": [
-         {"@type": "ListItem", "position": i + 1, "url": abs_url(u)} for i, (u, *_) in enumerate(ARTICLES)]}], page_type="CollectionPage")
+# Всё берётся из ARTICLES (tools/content/articles.json): список /blog/ (+ пагинация), статьи,
+# «Статьи по теме» на направлениях, «Читайте также», sitemap, RSS /blog/feed.xml.
+import re, shutil
+from email.utils import format_datetime
+ORG_ID = DOMAIN + "/#org"
+ORG_NODE = {"@type": "Organization", "@id": ORG_ID, "name": BRAND, "url": DOMAIN + "/",
+            "logo": {"@type": "ImageObject", "url": abs_url("/icon-512.png"), "width": 512, "height": 512}, "founder": {"@id": person_id}}
+BLOG_TITLE = f"Статьи о йогатерапии, методе Фельденкрайза и движении | {BRAND}"
+BLOG_DESC = f"Статьи Натальи Умновой о йогатерапии, методе Фельденкрайза, осознанном движении и работе с телом — простым языком."
 
-ART_FAQ = [
-    ("Метод Фельденкрайза — это лечение?", "Нет. Это педагогический метод обучения осознанному движению, он не заменяет медицинскую помощь. При болях и травмах сначала обратитесь к врачу."),
-    ("Нужна ли физическая подготовка?", "Нет. Движения, как правило, небольшие и выполняются в комфортном диапазоне, поэтому метод доступен людям с разным уровнем подготовки."),
-    ("Чем индивидуальное занятие отличается от группового?", "В группе ведущий направляет участников словами. На индивидуальном занятии работа строится под конкретного человека и может включать мягкие прикосновения и подсказки руками."),
-]
-u, t, s, d = ARTICLES[0]
-cr, cr_ld = crumbs([("/", "Главная"), ("/blog/", "Статьи"), (u, t)])
-article = {"@type": "Article", "@id": abs_url(u) + "#article", "headline": t, "description": s, "inLanguage": "ru",
-           "datePublished": d, "dateModified": LASTMOD.get(abs_url(u), {}).get("date", d), "author": {"@id": person_id}, "publisher": {"@id": person_id},
-           "mainEntityOfPage": {"@id": abs_url(u) + "#webpage"}, "image": abs_url(OG_IMAGE), "about": [{"@type": "Thing", "name": "Метод Фельденкрайза"}]}
+def blog_filters():
+    used = [t for t in TOPICS if any(a["topic"] == t for a in ARTICLES)]
+    if len(used) < 2: return ""
+    opts = [("all", "Все")] + [(t, TOPICS[t][0]) for t in used]
+    items = "".join(f'<input class="sr" type="radio" name="topic" id="f-{k}" value="{k}"{" checked" if k == "all" else ""}><label for="f-{k}">{n}</label>'
+                    for k, n in opts)
+    return f'<fieldset class="filters"><legend class="sr">Показать статьи по направлению</legend>{items}</fieldset>'
+
+def pager(n, total):
+    href = lambda i: "/blog/" if i == 1 else f"/blog/page/{i}/"
+    out = f'<a rel="prev" href="{href(n - 1)}">Назад</a>' if n > 1 else ""
+    for i in range(1, total + 1):
+        out += f'<span aria-current="page">{i}</span>' if i == n else f'<a href="{href(i)}">{i}</a>'
+    if n < total: out += f'<a rel="next" href="{href(n + 1)}">Далее</a>'
+    return f'<nav class="pager" aria-label="Страницы статей">{out}</nav>'
+
+shutil.rmtree(os.path.join(OUT, "blog", "page"), ignore_errors=True)   # генерируется заново
+paged = len(ARTICLES) > BLOG_ONE_PAGE_MAX
+chunks = [ARTICLES[i:i + BLOG_PER_PAGE] for i in range(0, len(ARTICLES), BLOG_PER_PAGE)] if paged else [ARTICLES]
+for n, items in enumerate(chunks, 1):
+    path = "/blog/" if n == 1 else f"/blog/page/{n}/"
+    trail = [("/", "Главная"), ("/blog/", "Статьи")] + ([(path, f"Страница {n}")] if n > 1 else [])
+    cr, cr_ld = crumbs(trail)
+    h1 = "Статьи" if n == 1 else f"Статьи — страница {n}"
+    title = BLOG_TITLE if n == 1 else f"Статьи — страница {n} | {BRAND}"
+    desc = BLOG_DESC if n == 1 else f"{BLOG_DESC} Страница {n}."
+    filt = "" if paged else blog_filters()
+    nav = pager(n, len(chunks)) if paged else ""
+    listing = f'<div class="blog-list">{filt}<div class="posts">{"".join(post_card(a) for a in items)}</div></div>{nav}'
+    itemlist = {"@type": "ItemList", "@id": abs_url(path) + "#list", "numberOfItems": len(items), "itemListElement": [
+        {"@type": "ListItem", "position": (n - 1) * BLOG_PER_PAGE + i + 1, "url": abs_url(a["url"]), "name": a["h1"]} for i, a in enumerate(items)]}
+    page(path, title, desc,
+         f'<div class="wrap page-head">{cr}<h1>{h1}</h1><p class="lead">Простым языком о теле, движении и практике.</p></div>{sec(listing, "tight")}{cta_band()}',
+         graph=[cr_ld, itemlist], page_type="CollectionPage", extra_page={"mainEntity": {"@id": abs_url(path) + "#list"}})
+
 author_box = ""
 if PHOTO_W:
     author_box = (f'<a class="author" href="/about/" style="text-decoration:none">{picture("", False, "4rem")}'
                   f'<p><b>{AUTHOR}</b>Инструктор йоги и йогатерапии. Обо мне и моём подходе</p></a>')
-TOC = [("kto-sozdal", "Кто создал метод"), ("dva-formata", "Два формата"), ("novichku", "На что обратить внимание новичку"),
-       ("v-praktike", "Как я использую метод на своих занятиях"), ("voprosy", "Частые вопросы")]
-toc_html = "".join(f'<li><a href="#{i}">{n}</a></li>' for i, n in TOC)
-page(u, f"{t} | {BRAND}", s,
-     f'''<div class="wrap page-head art-head">{cr}<h1>{e(t)}</h1><p class="meta">Автор: <a href="/about/" rel="author">{AUTHOR}</a>. <time datetime="{d}">{ru_date(d)}</time>, чтение около 4 минут</p>
-<p class="lead"><strong>Метод Фельденкрайза — это система занятий, в которой человек учится замечать, как он двигается, и находить более лёгкие способы движения.</strong> Это обучение, а не лечение и не фитнес.</p></div>
+
+def article_page(a):
+    u = a["url"]; url = abs_url(u)
+    cr, cr_ld = crumbs([("/", "Главная"), ("/blog/", "Статьи"), (u, a["h1"])])
+    toc = re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', a["body"]) + ([("voprosy", "Частые вопросы")] if a.get("faq") else [])
+    toc_html = "".join(f'<li><a href="#{i}">{n}</a></li>' for i, n in toc)
+    upd = f', обновлено <time datetime="{a["updated"]}">{ru_date(a["updated"])}</time>' if a["updated"] != a["date"] else ""
+    hero = f'<figure class="art-cover">{cover_img(a, "(min-width:52rem) 46rem, 100vw", eager=True)}</figure>' if a["cover"] else ""
+    faq = f'<h2 id="voprosy">Частые вопросы</h2>{faq_html(a["faq"])}' if a.get("faq") else ""
+    also = read_also(a)
+    also_html = sec(sec_head("Читайте также") + '<div class="posts">' + "".join(post_card(x, "h3") for x in also) + "</div>", "tight") if also else ""
+    body = f'''<div class="wrap page-head art-head">{cr}<h1>{e(a["h1"])}</h1>
+<p class="meta">Автор: <a href="/about/" rel="author">{AUTHOR}</a>. <time datetime="{a["date"]}">{ru_date(a["date"])}</time>, чтение около {a["reading_time"]} {minutes_word(a["reading_time"])}{upd}</p>
+{hero}<div class="lead">{a["lead"]}</div></div>
 {sec(f"""<div class="art-grid"><article class="article prose">
-<h2 id="kto-sozdal">Кто создал метод</h2>
-<p>Метод разработал Моше Фельденкрайз (1904–1984) — физик и инженер, занимавшийся также дзюдо. Он исследовал, как движение, внимание и привычки связаны между собой, и на этой основе построил систему занятий.</p>
-<h2 id="dva-formata">Два формата</h2>
-<h3>«Осознавание через движение» (групповой)</h3>
-<p>Ведущий словами направляет группу через последовательность неспешных движений, обычно лёжа или сидя. Внимание — на ощущениях, а не на результате: «правильно» и «неправильно» здесь не оценивается.</p>
-<h3>«Функциональная интеграция» (индивидуальный)</h3>
-<p>Индивидуальное занятие, построенное под конкретного человека. Практик использует мягкие прикосновения и направляющие подсказки, помогая человеку почувствовать новые варианты движения.</p>
-<h2 id="novichku">На что обратить внимание новичку</h2>
-<p>Движения небольшие и медленные, усилие минимальное; цель — прислушаться к ощущениям, а не «растянуться» или «наработать» мышцы. После занятия многие отмечают, что стоять и ходить стало иначе, но это личный опыт, а не гарантированный результат.</p>
-<h2 id="v-praktike">Как я использую метод на своих занятиях</h2>
-<p>На персональных тренировках я сочетаю метод Фельденкрайза с йогатерапией, миофасциальными и соматическими упражнениями. Подробнее — на странице <a href="/online/">«Как проходят занятия»</a>.</p>
-<div class="note"><p>Метод не заменяет медицинскую помощь. При острой боли, травме или заболевании сначала проконсультируйтесь с врачом.</p></div>
-<h2 id="voprosy">Частые вопросы</h2>
-{faq_html(ART_FAQ)}
+{a["body"]}
+{faq}
 {author_box}</article>
 <aside class="art-side"><nav class="toc" aria-label="В статье"><h2>В статье</h2><ol>{toc_html}</ol></nav>
-<div class="side-card"><h2>Записаться</h2><p>Расскажите о своём запросе, и я предложу, с чего начать.</p>{contact_pair()}</div></aside></div>""", "tight")}{cta_band()}''',
-     graph=[cr_ld, article, faq_node(abs_url(u), ART_FAQ)], og_type="article")
+<div class="side-card"><h2>Записаться</h2><p>Расскажите о своём запросе, и я предложу, с чего начать.</p>{contact_pair()}</div></aside></div>""", "tight")}
+{also_html}{cta_band()}'''
+    posting = {"@type": "BlogPosting", "@id": url + "#article", "headline": a["h1"], "description": a["description"], "inLanguage": "ru",
+               "image": {"@type": "ImageObject", "url": abs_url(a["og"]), "width": 1200, "height": 630},
+               "datePublished": a["date"], "dateModified": a["updated"],
+               "author": {"@type": "Person", "@id": person_id, "name": AUTHOR, "url": abs_url("/about/")},
+               "publisher": {"@id": ORG_ID}, "mainEntityOfPage": {"@id": url + "#webpage"},
+               "articleSection": TOPICS[a["topic"]][0]}
+    if a.get("about"): posting["about"] = [{"@type": "Thing", "name": x} for x in a["about"]]
+    graph = [cr_ld, ORG_NODE, posting] + ([faq_node(url, a["faq"])] if a.get("faq") else [])
+    imgs = [a["cover"]] if a["cover"] else []
+    page(u, a["title"], a["description"], body, graph=graph, og_type="article", images=imgs,
+         og_image=a["og"], og_alt=a["cover_alt"] or None, lastmod=a["updated"], extra_page={"mainEntity": {"@id": url + "#article"}})
+
+for _a in ARTICLES: article_page(_a)
 
 
 # ===================== 404 =====================
@@ -909,6 +1061,7 @@ def w(name, text):
 w("robots.txt", f"""# Разрешено всем, включая поисковые и ИИ-краулеры
 User-agent: *
 Allow: /
+Disallow: /tools/
 
 Sitemap: {DOMAIN}/sitemap.xml
 """)
@@ -939,7 +1092,25 @@ w("llms.txt", f"""# {BRAND}
 ## Направления
 """ + "".join(f"- [{d['name']}]({abs_url(d['path'])}): {d['desc']}\n" for d in DIRS) + """
 ## Статьи
-""" + "".join(f"- [{t}]({abs_url(u)}): {s}\n" for u, t, s, _ in ARTICLES))
+""" + "".join(f"- [{x['h1']}]({abs_url(x['url'])}): {x['description']}\n" for x in ARTICLES))
+def rss_date(iso):
+    return format_datetime(datetime.datetime.fromisoformat(iso).replace(hour=9, tzinfo=datetime.timezone(datetime.timedelta(hours=4))))
+rss_items = "".join(
+    f"""  <item><title>{e(a['h1'])}</title><link>{abs_url(a['url'])}</link><guid isPermaLink="true">{abs_url(a['url'])}</guid>"""
+    f"""<pubDate>{rss_date(a['date'])}</pubDate><category>{e(TOPICS[a['topic']][0])}</category><description>{e(a['excerpt'])}</description></item>\n"""
+    for a in ARTICLES)
+w("blog/feed.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+  <title>Статьи — {BRAND}</title>
+  <link>{DOMAIN}/blog/</link>
+  <atom:link href="{DOMAIN}/blog/feed.xml" rel="self" type="application/rss+xml"/>
+  <description>{e(BLOG_DESC)}</description>
+  <language>ru</language>
+  <lastBuildDate>{rss_date(max(a['updated'] for a in ARTICLES))}</lastBuildDate>
+{rss_items}</channel>
+</rss>
+""")
 w("site.webmanifest", json.dumps({"name": f"{BRAND} — {AUTHOR}", "short_name": BRAND, "lang": "ru", "start_url": "/", "display": "browser",
     "background_color": "#f1f4f2", "theme_color": "#f1f4f2",
     "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}]},

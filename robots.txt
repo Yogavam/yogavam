@@ -1,5 +1,6 @@
 # Разрешено всем, включая поисковые и ИИ-краулеры
 User-agent: *
 Allow: /
+Disallow: /tools/
 
 Sitemap: https://yogavam.com/sitemap.xml

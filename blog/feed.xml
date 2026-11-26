@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+  <title>Статьи — Yogavam</title>
+  <link>https://yogavam.com/blog/</link>
+  <atom:link href="https://yogavam.com/blog/feed.xml" rel="self" type="application/rss+xml"/>
+  <description>Статьи Натальи Умновой о йогатерапии, методе Фельденкрайза, осознанном движении и работе с телом — простым языком.</description>
+  <language>ru</language>
+  <lastBuildDate>Thu, 26 Nov 2026 09:00:00 +0400</lastBuildDate>
+  <item><title>Боль в пояснице — не всегда «проблема поясницы»</title><link>https://yogavam.com/blog/bol-v-poyasnice-grudnoy-otdel/</link><guid isPermaLink="true">https://yogavam.com/blog/bol-v-poyasnice-grudnoy-otdel/</guid><pubDate>Thu, 26 Nov 2026 09:00:00 +0400</pubDate><category>Боли в спине</category><description>Почему боль в пояснице возвращается, несмотря на упражнения для спины, и как с ней связана подвижность грудного отдела и рёбер.</description></item>
+  <item><title>Метод Фельденкрайза: что это и как проходят занятия</title><link>https://yogavam.com/blog/metod-feldenkraisa/</link><guid isPermaLink="true">https://yogavam.com/blog/metod-feldenkraisa/</guid><pubDate>Sun, 04 Oct 2026 09:00:00 +0400</pubDate><category>О методе</category><description>Кто создал метод Фельденкрайза, чем отличаются групповые и индивидуальные занятия и на что обратить внимание новичку.</description></item>
+</channel>
+</rss>

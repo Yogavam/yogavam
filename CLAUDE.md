@@ -6,6 +6,7 @@
 - Контакты, цены (`PRICES`), фото (`PHOTO_FILE`, `PHOTO_FOCUS`), сертификаты (`CERTS`), верификация — блок «НАСТРОЙКИ» в начале `build.py`.
 - Новое фото: положить в корень как `natalya-umnova.jpg` (вертикальное/портрет, от 1200 px), при необходимости поправить `PHOTO_FOCUS` (например "50% 30%"), запустить build.
 - Сертификаты: сканы класть в `_originals/`, добавить запись в `CERTS` (slug, src, title, short, period, issued, desc); build сам делает полный размер и миниатюру в `assets/img/certificates/`. Страница `/certificates/` и превью на главной обновятся сами.
+- Статьи: метаданные в `tools/content/articles.json`, тексты в `tools/content/blog/<slug>.html`, обложка `assets/img/blog/<slug>/cover.jpg` (webp и og.jpg делает build). Порядок — в README.md.
 - Стили: `assets/style.css` (править напрямую). Иконки и og.jpg: `python tools/make_images.py` (нужен playwright).
 - `_originals/` в .gitignore: полноразмерные сканы, не публиковать.
 - Шрифт Geologica лежит в `assets/fonts/` (self-hosted, OFL). Внешних скриптов и CDN нет, JS нет. Отдельных AI-файлов и спецразметки «для ИИ» не добавлять: Google их игнорирует.
