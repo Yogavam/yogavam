@@ -165,15 +165,23 @@ def icon(name):
     }[name]
     return f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">{p}</svg>'
 
+UMAMI_SCRIPT = '<script defer src="https://cloud.umami.is/script.js" data-website-id="d826af4d-f185-46d0-907c-bcec306795ff" data-domains="yogavam.com"></script>'
+CTA_PLACE = "@@CTA_PLACE@@"   # подставляется в page(): cta-article / cta-direction / cta-page
+
+def ev(kind, place):
+    """Атрибуты события Umami для ссылки на контакт. kind: whatsapp|telegram|telegram-channel|instagram|youtube.
+    Каждая новая ссылка на мессенджер/соцсеть ОБЯЗАНА получать их (place: header, footer, contacts, CTA_PLACE)."""
+    return f'data-umami-event="click-{kind}" data-umami-event-place="{place}"'
+
 def more(href, text):
     return f'<a class="more" href="{href}"><span>{text}</span><i aria-hidden="true">{icon("arrow")}</i></a>'
 
 def contact_pair(cls=""):
     """«Написать в WhatsApp» + «Написать в Telegram» (cls="dark" для тёмного фона); «Написать» — только при FORM_KEY"""
     a, b = ("light", "ghost-dark") if cls == "dark" else ("", "ghost")
-    out = f'<a class="btn {a}" href="{e(WA_URL)}" rel="noopener" target="_blank">{icon("whatsapp")}<span>Написать в WhatsApp</span></a>'
+    out = f'<a class="btn {a}" href="{e(WA_URL)}" rel="noopener" target="_blank" {ev("whatsapp", CTA_PLACE)}>{icon("whatsapp")}<span>Написать в WhatsApp</span></a>'
     if TG_URL:
-        out += f'<a class="btn {b}" href="{e(TG_URL)}" rel="noopener" target="_blank">{icon("telegram")}<span>Написать в Telegram</span></a>'
+        out += f'<a class="btn {b}" href="{e(TG_URL)}" rel="noopener" target="_blank" {ev("telegram", CTA_PLACE)}>{icon("telegram")}<span>Написать в Telegram</span></a>'
     if FORM_KEY:
         out += f'<a class="btn {b}" href="/contacts/#napisat">{icon("mail")}<span>Написать</span></a>'
     return f'<div class="actions pair">{out}</div>'
@@ -520,9 +528,9 @@ NAV = [("/about/", "Обо мне"), ("/online/", "Онлайн"), ("/batumi/", 
 CSS_V = hashlib.md5(open(os.path.join(ROOT, "assets", "style.css"), "rb").read()).hexdigest()[:8]
 
 def header_icons():
-    out = f'<a class="ibtn wa" href="{e(WA_URL)}" rel="noopener" target="_blank" aria-label="Написать в WhatsApp">{icon("whatsapp")}</a>'
+    out = f'<a class="ibtn wa" href="{e(WA_URL)}" rel="noopener" target="_blank" {ev("whatsapp", "header")} aria-label="Написать в WhatsApp">{icon("whatsapp")}</a>'
     if TG_URL:
-        out += f'<a class="ibtn" href="{e(TG_URL)}" rel="noopener" target="_blank" aria-label="Написать в Telegram">{icon("telegram")}</a>'
+        out += f'<a class="ibtn" href="{e(TG_URL)}" rel="noopener" target="_blank" {ev("telegram", "header")} aria-label="Написать в Telegram">{icon("telegram")}</a>'
     return f'<div class="hdr-icons">{out}</div>'
 
 def header(path):
@@ -536,12 +544,12 @@ def header(path):
 def footer():
     nav = "".join(f'<li><a href="{u}">{n}</a></li>' for u, n in NAV)
     dirs = "".join(f'<li><a href="{d["path"]}">{d["name"]}</a></li>' for d in DIRS)
-    contacts = f'<li><a href="{e(WA_URL)}" rel="noopener" target="_blank">WhatsApp</a></li>'
-    if TG_URL: contacts += f'<li><a href="{e(TG_URL)}" rel="noopener" target="_blank">Telegram</a></li>'
+    contacts = f'<li><a href="{e(WA_URL)}" rel="noopener" target="_blank" {ev("whatsapp", "footer")}>WhatsApp</a></li>'
+    if TG_URL: contacts += f'<li><a href="{e(TG_URL)}" rel="noopener" target="_blank" {ev("telegram", "footer")}>Telegram</a></li>'
     if FORM_KEY: contacts += '<li><a href="/contacts/#napisat">Написать</a></li>'
     soc = ""
-    for url, label, ic in ((YT_URL, "YouTube", "youtube"), (IG_URL, "Instagram", "instagram"), (TG_CHANNEL_URL, "Telegram-канал", "telegram")):
-        if url: soc += f'<li><a href="{e(url)}" rel="noopener" target="_blank" aria-label="{label}">{icon(ic)}</a></li>'
+    for url, label, ic, kind in ((YT_URL, "YouTube", "youtube", "youtube"), (IG_URL, "Instagram", "instagram", "instagram"), (TG_CHANNEL_URL, "Telegram-канал", "telegram", "telegram-channel")):
+        if url: soc += f'<li><a href="{e(url)}" rel="noopener" target="_blank" {ev(kind, "footer")} aria-label="{label}">{icon(ic)}</a></li>'
     soc = f'<ul class="social">{soc}</ul>' if soc else ""
     return f'''<footer class="foot"><div class="wrap">
 <div class="foot-grid">
@@ -605,6 +613,7 @@ def page(path, title, desc, body, graph=(), page_type="WebPage", indexable=True,
 <meta name="twitter:description" content="{e(desc)}">
 <meta name="twitter:image" content="{og}">
 {ld}
+{UMAMI_SCRIPT}
 </head>
 <body>
 <a class="skip" href="#main">К содержанию</a>
@@ -616,6 +625,10 @@ def page(path, title, desc, body, graph=(), page_type="WebPage", indexable=True,
 </body>
 </html>
 '''
+    if any(d["path"] == path for d in DIRS): cta = "cta-direction"
+    elif path.startswith("/blog/") and any(a["url"] == path for a in ARTICLES): cta = "cta-article"
+    else: cta = "cta-page"
+    doc = doc.replace(CTA_PLACE, cta)
     target = os.path.join(OUT, "404.html") if path == "/404.html" else os.path.join(OUT, path.strip("/"), "index.html")
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, "w", encoding="utf-8") as f: f.write(doc)
@@ -902,7 +915,7 @@ _cc = [(WA_URL, "WhatsApp", "whatsapp", "Запись на занятие и л�
        (TG_URL, "Telegram", "telegram", "Написать в мессенджер", ""),
        (IG_URL, "Instagram", "instagram", "Фото и новости", ""),
        (YT_URL, "YouTube", "youtube", "Видео с практиками и разборами", "")]
-contact_cards = "".join(f'<a class="cc{k}" href="{e(u)}" rel="noopener" target="_blank"><span class="ic">{icon(i)}</span><div><h2>{n}</h2><p>{d}</p></div></a>'
+contact_cards = "".join(f'<a class="cc{k}" href="{e(u)}" rel="noopener" target="_blank" {ev(i, "contacts")}><span class="ic">{icon(i)}</span><div><h2>{n}</h2><p>{d}</p></div></a>'
                         for u, n, i, d, k in _cc if u)
 contact_form = ""
 if FORM_KEY:
@@ -1041,6 +1054,7 @@ for old, new in REDIRECTS.items():
 <meta http-equiv="refresh" content="0; url={dest}">
 <link rel="canonical" href="{dest}">
 <meta name="robots" content="noindex, follow">
+{UMAMI_SCRIPT}
 </head>
 <body>
 <p>Страница переехала: <a href="{dest}">{dest}</a></p>
